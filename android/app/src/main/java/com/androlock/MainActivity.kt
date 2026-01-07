@@ -4,6 +4,7 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.androlock.kiosk.KioskModeState
 
 class MainActivity : ReactActivity() {
 
@@ -19,4 +20,24 @@ class MainActivity : ReactActivity() {
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+
+  override fun onResume() {
+    super.onResume()
+    KioskModeState.apply(this)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      KioskModeState.apply(this)
+    }
+  }
+
+  override fun onBackPressed() {
+    if (KioskModeState.locked) {
+      // Prevent leaving the app via back when locked (defense-in-depth vs JS handler).
+      return
+    }
+    super.onBackPressed()
+  }
 }

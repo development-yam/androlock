@@ -1,3 +1,206 @@
+## Androlock (Kiosk WebView Browser)
+
+Androlock is a **kiosk-mode WebView browser** with:
+
+- **Kiosk browser**: home URL, URL bar, back/forward, refresh, real-time URL tracking
+- **Lockdown mode**: PIN-protected lock/unlock, blocks hardware back-exit, hides system UI (Android immersive)
+- **Admin settings**: configurable home URL + toggles + idle timeout + whitelist/blacklist domains
+- **Config import/export**: paste/export JSON in Admin Settings to apply settings quickly
+- **Bookmarks**: optional bookmark bar in Kiosk mode, managed by admin
+- **Session logs**: navigation/blocked/lock/unlock/home/refresh/reset-to-home with timestamps, stored persistently
+
+### Defaults
+
+- **Admin PIN**: `1234`
+- **Home URL**: `https://google.com`
+
+### Tabs
+
+- **Kiosk**: primary browser view
+- **Settings**: admin-only configuration (requires PIN)
+- **Logs**: last 100 entries shown (all entries persisted)
+
+### URL Filtering
+
+- **Blacklist**: always blocks (takes precedence)
+- **Whitelist**: if empty, all domains are allowed; otherwise only listed domains (and subdomains) are allowed
+- **Domain format**: `example.com` (no scheme required)
+
+### Android kiosk hardening (recommended)
+
+When **locked**, Androlock enables immersive fullscreen and attempts to enter **Android Lock Task mode** (screen pinning / kiosk) so users can’t leave via Home/Recents without exiting lock mode.
+
+To **unlock** while locked (when the toolbar is hidden), use the secret gesture:
+
+- Tap the **bottom-right corner 5 times** → enter admin PIN to unlock.
+
+For **true kiosk/anchoring**, OS/MDM policy still matters:
+
+- **Screen pinning** (manual): Android Settings → Security → Screen pinning, then pin Androlock in the app switcher.
+- **Android Enterprise / MDM**: set Androlock as the dedicated device kiosk app (single-app mode).
+
+### “Bolt Database” note
+
+This project currently ships with a **local Bolt-like adapter** (`AsyncStorage` + subscriptions) so configs/settings/logs persist and update in real-time in-app. If you want a real backend (Postgres/RLS/subscriptions), wire `src/db/bolt.ts` to your Bolt/Supabase client and keep the same API surface.
+
+---
+
+## Configuration Reference (Full Options)
+
+There are **two persisted objects**:
+
+- **Kiosk settings** (global): admin PIN + current lock state
+- **Kiosk config** (behavior): home URL, UI toggles, bookmarks, filters, remote config, etc.
+
+### Kiosk Settings (global)
+
+Stored in the app and **not currently exportable** via the JSON editor (by design, so a config can’t silently change your PIN).
+
+- **adminPin** (`string`)
+  - Default: `1234`
+  - Used for: unlocking admin settings, locking/unlocking kiosk mode
+- **locked** (`boolean`)
+  - `true` = kiosk lockdown enabled (Android immersive + lock task)
+  - `false` = normal mode
+
+### Kiosk Config (JSON import/export)
+
+This is what you paste/fetch/export in **Admin Settings → Import / Export (JSON)**.
+
+#### Supported fields
+
+- **name** (`string`)
+  - Human-friendly configuration name
+- **homeUrl** (`string`)
+  - Example: `"https://www.google.com"`
+  - If you paste `"google.com"` it will be normalized to `https://google.com`
+- **toolbarEnabled** (`boolean`)
+  - Shows/hides the toolbar (URL bar + nav buttons + refresh + lock/unlock)
+- **navigationButtonsEnabled** (`boolean`)
+  - Enables/disables Back/Forward buttons
+- **refreshEnabled** (`boolean`)
+  - Enables/disables Refresh button
+- **bookmarkBarEnabled** (`boolean`)
+  - Shows/hides bookmark bar in kiosk mode
+- **bookmarks** (`Array<{ id?: string, title: string, url: string }>` )
+  - `id` optional (generated if omitted)
+  - URLs are normalized the same way as `homeUrl`
+- **idleTimeoutSeconds** (`number`)
+  - `0` disables idle timeout
+  - `> 0` auto-resets to `homeUrl` after N seconds of inactivity
+- **whitelistDomains** (`string[]`)
+  - Empty list means **allow all** (except blacklist)
+  - Example: `["example.com", "google.com"]`
+  - Subdomains are included (e.g. `mail.google.com` matches `google.com`)
+- **blacklistDomains** (`string[]`)
+  - Always blocks, even if whitelisted
+- **remoteConfigEnabled** (`boolean`)
+  - If enabled and `remoteConfigUrl` set, the app will fetch/apply remote config on startup
+- **remoteConfigUrl** (`string`)
+  - Example: `"https://your-domain.com/kiosk-config.json"`
+
+#### Ignored fields
+
+These are ignored if present in your JSON:
+
+- `id`, `createdAt`, `updatedAt`
+
+### Remote JSON Config (endpoint)
+
+In **Admin Settings → Remote JSON Config**, you can set:
+
+- **Remote config URL**
+- **Fetch → editor** (loads remote JSON into the editor)
+- **Fetch & Apply**
+- **Enable remote config** (auto apply on app start)
+
+#### Endpoint requirements
+
+- Must return JSON with `Content-Type: application/json`
+- Must be reachable from the device (DNS + internet)
+- HTTPS recommended (HTTP allowed if your Android build allows cleartext)
+
+### Example config JSON
+
+```json
+{
+  "name": "Store Kiosk",
+  "homeUrl": "https://www.google.com",
+  "toolbarEnabled": true,
+  "navigationButtonsEnabled": true,
+  "refreshEnabled": true,
+  "bookmarkBarEnabled": true,
+  "bookmarks": [
+    { "title": "Google", "url": "https://www.google.com" },
+    { "title": "Support", "url": "https://example.com/support" }
+  ],
+  "idleTimeoutSeconds": 120,
+  "whitelistDomains": ["google.com", "example.com"],
+  "blacklistDomains": ["facebook.com"],
+  "remoteConfigEnabled": false,
+  "remoteConfigUrl": ""
+}
+```
+
+---
+
+## Deploying to Obtainium (GitHub Releases + GitHub Actions)
+
+Obtainium can track and update your app from **GitHub Releases**. This repo includes a GitHub Actions workflow that:
+
+- Builds a **signed release APK**
+- Uploads it as a **Release asset** when you push a tag like `v1.2.3`
+
+### 1) Create an Android release keystore (one-time)
+
+Run this locally (from repo root):
+
+```bash
+keytool -genkeypair -v \
+  -keystore android/app/release.keystore \
+  -alias androlock \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+### 2) Add GitHub repo secrets
+
+In GitHub → **Settings → Secrets and variables → Actions**, add:
+
+- **ANDROID_KEYSTORE_BASE64**: base64 of `android/app/release.keystore`
+- **ANDROID_KEYSTORE_PASSWORD**: keystore password
+- **ANDROID_KEY_ALIAS**: key alias (e.g. `androlock`)
+- **ANDROID_KEY_PASSWORD**: key password
+
+To create the base64 value on macOS:
+
+```bash
+base64 -i android/app/release.keystore | pbcopy
+```
+
+### 3) Publish a release (tag push)
+
+Each release must have an increased Android `versionCode`.
+
+- Update `android/app/build.gradle` → `versionCode` and `versionName`
+- Then tag + push:
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+GitHub Actions will build and upload `androlock-v1.0.1.apk` to the GitHub Release.
+
+### 4) Add to Obtainium
+
+In Obtainium:
+
+- Add app → GitHub
+- Select your repo
+- Choose the APK asset (e.g. `androlock-v1.0.1.apk`)
+
+---
+
 This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
 
 # Getting Started
